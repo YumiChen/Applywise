@@ -1,0 +1,13 @@
+# Original uploaded resume files when STORAGE_BACKEND=local (the default). Mounted only by the
+# backend; workers never read files (text is extracted at upload time).
+# ReadWriteOnce limits the backend to one replica. To run more, switch to STORAGE_BACKEND=s3
+# (see docs/deployment.md) — then this claim can be removed.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi

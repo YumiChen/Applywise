@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: job-platform
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: applywise
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - config
+  - network-policies.yaml
+  - postgres-statefulset.yaml
+  - postgres-service.yaml
+  - redis-deployment.yaml
+  - redis-service.yaml
+  - uploads-pvc.yaml
+  - backend-deployment.yaml
+  - backend-service.yaml
+  - worker-deployment.yaml
+  - scheduler-deployment.yaml
+  - frontend-deployment.yaml
+  - frontend-service.yaml

@@ -1,0 +1,31 @@
+# Example Ingress for ingress-nginx + cert-manager. Adjust host, class and issuer for your cluster.
+# Only the frontend is exposed; the backend, PostgreSQL and Redis stay internal.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: applywise
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 12m
+    # SSE streams (real-time updates) must not be buffered.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [jobs.example.com]
+      secretName: applywise-tls
+  rules:
+    - host: jobs.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port: { name: http }

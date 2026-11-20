@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    # The uploads volume is ReadWriteOnce: a surge pod on another node could not attach it.
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
+  selector:
+    matchLabels: { app.kubernetes.io/component: backend }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/component: backend }
+    spec:
+      serviceAccountName: backend
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-migrations
+          image: applywise-backend
+          command: ["python", "-m", "app.scripts.wait_for_migrations", "--timeout", "900"]
+          envFrom:
+            - configMapRef: { name: backend-config }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_PASSWORD } }
+            - name: APP_SECRET
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: APP_SECRET } }
+            - name: DATA_ENCRYPTION_KEYS
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: DATA_ENCRYPTION_KEYS } }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: backend
+          image: applywise-backend
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            - configMapRef: { name: backend-config }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_PASSWORD } }
+            - name: APP_SECRET
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: APP_SECRET } }
+            - name: DATA_ENCRYPTION_KEYS
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: DATA_ENCRYPTION_KEYS } }
+            - name: SMTP_USERNAME
+              valueFrom: { secretKeyRef: { name: email-provider-credentials, key: SMTP_USERNAME, optional: true } }
+            - name: SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: email-provider-credentials, key: SMTP_PASSWORD, optional: true } }
+            - name: LLM_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: LLM_API_KEY, optional: true } }
+            - name: OPENAI_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: OPENAI_API_KEY, optional: true } }
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: ANTHROPIC_API_KEY, optional: true } }
+            - name: GOOGLE_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: GOOGLE_API_KEY, optional: true } }
+            - name: BROWSER_USE_API_KEY
+              valueFrom: { secretKeyRef: { name: browser-use-credentials, key: BROWSER_USE_API_KEY, optional: true } }
+            - name: S3_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: object-storage-credentials, key: S3_ACCESS_KEY_ID, optional: true } }
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: object-storage-credentials, key: S3_SECRET_ACCESS_KEY, optional: true } }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            # Original resume files (STORAGE_BACKEND=local). Unused when STORAGE_BACKEND=s3.
+            - { name: uploads, mountPath: /data/uploads }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: uploads
+          persistentVolumeClaim: { claimName: uploads }

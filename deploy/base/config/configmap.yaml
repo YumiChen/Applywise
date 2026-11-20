@@ -1,0 +1,79 @@
+# Non-sensitive configuration only. Credentials live in Secrets (see deploy/secrets/).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  APP_ENV: production
+  LOG_LEVEL: INFO
+  PUBLIC_APP_URL: http://localhost:3000
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: applywise
+  REDIS_URL: redis://redis:6379/0
+  EMAIL_BACKEND: smtp
+  SMTP_HOST: smtp.example.com
+  SMTP_PORT: "587"
+  SMTP_STARTTLS: "true"
+  EMAIL_FROM: "ApplyWise <no-reply@example.com>"
+  COOKIE_SECURE: "true"
+  # client -> ingress controller (appends client IP) -> frontend (passes through) -> backend
+  TRUSTED_PROXY_HOPS: "1"
+  ALLOWED_EMAIL_DOMAINS: ""
+  ALLOWED_EMAILS: ""
+  # --- AI models (see docs/llm-configuration.md). API keys go in the llm-api-credentials Secret.
+  # LLM_MODEL is the default for every task; "provider:model" or just "model" (uses LLM_PROVIDER).
+  # Leave LLM_MODEL unset to run without AI: users then enter resumes manually.
+  LLM_PROVIDER: openai
+  # LLM_MODEL: gpt-4.1-mini
+  # Per-task overrides (optional):
+  # LLM_MODEL_RESUME_EXTRACTION: anthropic:claude-sonnet-5-5
+  # Decision model that scores job fit from the full job description:
+  # LLM_MODEL_MATCH_SCORING: openai:gpt-4.1-mini
+  # LLM_MODEL_RESUME_TAILORING: anthropic:claude-sonnet-5-5
+  # LLM_MODEL_QUESTION_ANSWERING: google_genai:gemini-2.5-flash
+  # Cover letters, written when an employer's form requires one:
+  # LLM_MODEL_COVER_LETTER: anthropic:claude-sonnet-5-5
+  # LLM_MODEL_JOB_EXTRACTION: openai:gpt-4.1-mini
+  # OpenAI-compatible endpoint (Ollama, vLLM, OpenRouter, Azure-style gateways…):
+  # LLM_BASE_URL: http://ollama.ollama.svc:11434/v1
+  LLM_TIMEOUT_S: "120"
+  # --- File storage for uploaded resumes
+  STORAGE_BACKEND: local
+  STORAGE_LOCAL_PATH: /data/uploads
+  MAX_UPLOAD_MB: "10"
+  # For STORAGE_BACKEND=s3 also set S3_BUCKET (+ S3_REGION / S3_ENDPOINT_URL / S3_PREFIX);
+  # credentials come from the object-storage-credentials Secret or the pod's cloud identity.
+  # --- Semantic matching (optional). Unset = built-in TF-IDF similarity, no API calls.
+  # EMBEDDING_MODEL: openai:text-embedding-3-small
+  # --- Job catalog (Hugging Face feder-cr/jobs; one shared import for all users)
+  HF_JOBS_REPO: feder-cr/jobs
+  INGEST_MAX_LOOKBACK_HOURS: "48"
+  INGEST_BACKFILL_HOURS: "48"
+  INGEST_MAX_CHUNKS_PER_RUN: "24"
+  JOB_STALE_AFTER_DAYS: "30"
+  # --- Matching
+  MATCH_MAX_CANDIDATES: "3000"
+  # Matches per run scored by the decision model (one LLM call each); "0" = rule-based only.
+  MATCH_AI_SCORES_PER_RUN: "25"
+  DISCOVERY_MANUAL_COOLDOWN_MINUTES: "10"
+  # Browser automation (Browser Use Cloud). The API key is the browser-use-credentials Secret;
+  # without it, form filling is off. Model from Browser Use's list (e.g. bu-4.0,
+  # claude-sonnet-5-5, gpt-6-luna); empty = the Browser Use project's default.
+  BROWSER_USE_MODEL: ""
+  BROWSER_USE_BASE_URL: "https://api.browser-use.com/api/v4"
+  BROWSER_USE_KEEP_ALIVE_SECONDS: "1800"
+  # Caps the AI's model cost per run; browser time and proxy traffic are billed on top.
+  BROWSER_USE_MAX_COST_USD: "2"
+  # Proxy country (ca, us, ...); empty = Browser Use's default (us); "none" = no proxy.
+  BROWSER_USE_PROXY_COUNTRY: ""
+  BROWSER_RUN_TIMEOUT_MINUTES: "20"
+  BROWSER_SESSION_MAX_MINUTES: "120"
+---
+# Frontend server config. Must never contain secrets; nothing here is NEXT_PUBLIC_.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+data:
+  BACKEND_INTERNAL_URL: http://backend:8000

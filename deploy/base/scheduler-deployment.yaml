@@ -1,0 +1,73 @@
+# Celery Beat. Exactly one replica; Recreate so two schedulers never overlap during rollout.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scheduler
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/component: scheduler }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/component: scheduler }
+    spec:
+      serviceAccountName: backend
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-migrations
+          image: applywise-backend
+          command: ["python", "-m", "app.scripts.wait_for_migrations", "--timeout", "900"]
+          envFrom:
+            - configMapRef: { name: backend-config }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_PASSWORD } }
+            - name: APP_SECRET
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: APP_SECRET } }
+            - name: DATA_ENCRYPTION_KEYS
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: DATA_ENCRYPTION_KEYS } }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: scheduler
+          image: applywise-backend
+          command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO",
+                    "--schedule=/tmp/celerybeat-schedule", "--pidfile="]
+          envFrom:
+            - configMapRef: { name: backend-config }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_PASSWORD } }
+            - name: APP_SECRET
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: APP_SECRET } }
+            - name: DATA_ENCRYPTION_KEYS
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: DATA_ENCRYPTION_KEYS } }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { cpu: 250m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

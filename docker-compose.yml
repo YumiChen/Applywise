@@ -1,0 +1,121 @@
+# OPTIONAL local-development convenience only. Production deploys with Kubernetes + Kustomize
+# (see deploy/ and docs/deployment.md).
+#
+#   docker compose up -d postgres redis          # just the datastores (for `uv run` / `npm run dev`)
+#   docker compose --profile app up --build      # the whole stack at http://localhost:3000
+#
+# AI resume extraction is optional. Export the model settings in your shell first, e.g.
+#   export LLM_MODEL=gpt-4.1-mini OPENAI_API_KEY=sk-...
+#   export LLM_MODEL=ministral-3:14b LLM_BASE_URL=http://host.docker.internal:11434/v1   # Ollama
+# (see docs/llm-configuration.md). Unset values are ignored.
+#
+# Development-only credentials below are not secrets; never reuse them anywhere else.
+name: applywise
+
+x-backend-env: &backend-env
+  APP_ENV: development
+  APP_SECRET: dev-only-insecure-secret-change-me-0123456789
+  PUBLIC_APP_URL: http://localhost:3000
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: applywise
+  POSTGRES_USER: applywise
+  POSTGRES_PASSWORD: devpassword
+  REDIS_URL: redis://redis:6379/0
+  EMAIL_BACKEND: console
+  COOKIE_SECURE: "false"
+  TRUSTED_PROXY_HOPS: "0"
+  # Dev-only Fernet key for encrypting application answers. Never reuse it.
+  DATA_ENCRYPTION_KEYS: Unrtz8lkPL8KKtsvP87Ye_TECcsmJN3ySxMGCMjebYw=
+  STORAGE_LOCAL_PATH: /data/uploads
+  LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+  LLM_MODEL: ${LLM_MODEL:-}
+  LLM_MODEL_RESUME_EXTRACTION: ${LLM_MODEL_RESUME_EXTRACTION:-}
+  LLM_MODEL_MATCH_SCORING: ${LLM_MODEL_MATCH_SCORING:-}
+  MATCH_AI_SCORES_PER_RUN: ${MATCH_AI_SCORES_PER_RUN:-25}
+  LLM_MODEL_RESUME_TAILORING: ${LLM_MODEL_RESUME_TAILORING:-}
+  LLM_MODEL_QUESTION_ANSWERING: ${LLM_MODEL_QUESTION_ANSWERING:-}
+  LLM_MODEL_COVER_LETTER: ${LLM_MODEL_COVER_LETTER:-}
+  LLM_MODEL_JOB_EXTRACTION: ${LLM_MODEL_JOB_EXTRACTION:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+  # Optional: higher Hugging Face rate limits for the job catalog import (dataset is public).
+  HF_TOKEN: ${HF_TOKEN:-}
+  # Optional: filling in application forms with Browser Use Cloud (unset key = off).
+  BROWSER_USE_API_KEY: ${BROWSER_USE_API_KEY:-}
+  BROWSER_USE_MODEL: ${BROWSER_USE_MODEL:-}
+  BROWSER_USE_PROXY_COUNTRY: ${BROWSER_USE_PROXY_COUNTRY:-}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: applywise
+      POSTGRES_USER: applywise
+      POSTGRES_PASSWORD: devpassword
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U applywise -d applywise"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    profiles: [app]
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    depends_on: { postgres: { condition: service_healthy } }
+
+  backend:
+    profiles: [app]
+    build: ./backend
+    environment: *backend-env
+    volumes: [uploads:/data/uploads]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    profiles: [app]
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO",
+              "--queues=default,ingestion,matching,applications,browser,browser_cleanup,notifications"]
+    environment: *backend-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  scheduler:
+    profiles: [app]
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO",
+              "--schedule=/tmp/celerybeat-schedule"]
+    environment: *backend-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  frontend:
+    profiles: [app]
+    build: ./frontend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [backend]
+
+volumes:
+  pgdata:
+  uploads:

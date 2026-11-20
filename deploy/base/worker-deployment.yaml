@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app.kubernetes.io/component: worker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/component: worker }
+    spec:
+      serviceAccountName: backend
+      automountServiceAccountToken: false
+      # Let in-flight tasks finish; unfinished ones are re-delivered (acks_late).
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-migrations
+          image: applywise-backend
+          command: ["python", "-m", "app.scripts.wait_for_migrations", "--timeout", "900"]
+          envFrom:
+            - configMapRef: { name: backend-config }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_PASSWORD } }
+            - name: APP_SECRET
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: APP_SECRET } }
+            - name: DATA_ENCRYPTION_KEYS
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: DATA_ENCRYPTION_KEYS } }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: worker
+          image: applywise-backend
+          command: ["celery", "-A", "app.workers.celery_app", "worker",
+                    "--queues=default,ingestion,matching,applications,browser,browser_cleanup,notifications",
+                    "--concurrency=2", "--loglevel=INFO", "--without-heartbeat", "--without-mingle"]
+          envFrom:
+            - configMapRef: { name: backend-config }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: database-credentials, key: POSTGRES_PASSWORD } }
+            - name: APP_SECRET
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: APP_SECRET } }
+            - name: DATA_ENCRYPTION_KEYS
+              valueFrom: { secretKeyRef: { name: application-security-credentials, key: DATA_ENCRYPTION_KEYS } }
+            - name: SMTP_USERNAME
+              valueFrom: { secretKeyRef: { name: email-provider-credentials, key: SMTP_USERNAME, optional: true } }
+            - name: SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: email-provider-credentials, key: SMTP_PASSWORD, optional: true } }
+            - name: LLM_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: LLM_API_KEY, optional: true } }
+            - name: OPENAI_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: OPENAI_API_KEY, optional: true } }
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: ANTHROPIC_API_KEY, optional: true } }
+            - name: GOOGLE_API_KEY
+              valueFrom: { secretKeyRef: { name: llm-api-credentials, key: GOOGLE_API_KEY, optional: true } }
+            - name: BROWSER_USE_API_KEY
+              valueFrom: { secretKeyRef: { name: browser-use-credentials, key: BROWSER_USE_API_KEY, optional: true } }
+            - name: HF_TOKEN
+              valueFrom: { secretKeyRef: { name: dataset-credentials, key: HF_TOKEN, optional: true } }
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "celery -A app.workers.celery_app inspect ping -d celery@$HOSTNAME --timeout 10"]
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 20
+            failureThreshold: 3
+          # Catalog imports stream ~25 MB parquet chunks: measured ~700 MB peak per process.
+          resources:
+            requests: { cpu: 200m, memory: 768Mi }
+            limits: { cpu: "2", memory: 2Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi }

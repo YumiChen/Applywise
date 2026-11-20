@@ -1,0 +1,5 @@
+# Environment configuration, shared by the app overlay and its migrate/ overlay.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: backend-config.yaml

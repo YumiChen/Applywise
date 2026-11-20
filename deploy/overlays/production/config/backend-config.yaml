@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  APP_ENV: production
+  PUBLIC_APP_URL: https://jobs.example.com
+  SMTP_HOST: smtp.example.com
+  SMTP_PORT: "587"
+  EMAIL_FROM: "ApplyWise <no-reply@jobs.example.com>"
+  COOKIE_SECURE: "true"
+  TRUSTED_PROXY_HOPS: "1"

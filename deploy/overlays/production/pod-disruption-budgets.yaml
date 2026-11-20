@@ -1,0 +1,10 @@
+# No backend PDB while it runs a single replica (minAvailable: 1 would block node drains).
+# Add one back after switching to S3 storage and 2+ replicas.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/component: frontend }

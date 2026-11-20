@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # Use a StorageClass with reclaimPolicy: Retain and volume snapshots for production data.
+        # storageClassName: fast-retain
+        resources:
+          requests:
+            storage: 20Gi

@@ -1,0 +1,63 @@
+[project]
+name = "applywise-backend"
+version = "0.1.0"
+description = "ApplyWise API, workers and scheduler"
+requires-python = ">=3.12"
+dependencies = [
+    "aiosmtplib>=5.1.3",
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "boto3>=1.44.5",
+    "celery[redis]>=5.7.0",
+    "cryptography>=50.0.2",
+    "datasets>=4",
+    "fastapi>=0.163.2",
+    "fpdf2>=2.8",
+    "httpx>=0.28.1",
+    "langchain>=1.5.0",
+    "langchain-anthropic>=1.7.10",
+    "langchain-core>=1.8.2",
+    "langchain-google-genai>=4.5.0",
+    "langchain-openai>=1.8.1",
+    "psycopg2-binary>=2.9.13",
+    "pydantic-settings>=2.16.3",
+    "pydantic[email]>=2.14.3",
+    "pypdf>=7.1.0",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
+    "redis>=8.1.0",
+    "sqlalchemy[asyncio]>=2.0",
+    "structlog>=26.1.0",
+    "tzdata>=2026.6",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "fakeredis>=2.40.0",
+    "moto[s3]>=5.2.5",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.5",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "E501"]
+"migrations/versions/**" = ["E501"]

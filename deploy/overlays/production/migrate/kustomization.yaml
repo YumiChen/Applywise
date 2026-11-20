@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../base/migrate
+components:
+  - ../config
+images:
+  - name: applywise-backend
+    newName: ghcr.io/example/applywise-backend
+    newTag: "0.1.0"

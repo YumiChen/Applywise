@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  APP_ENV: development
+  LOG_LEVEL: DEBUG
+  PUBLIC_APP_URL: http://localhost:3000
+  # Magic links are printed to the worker log instead of emailed (refused in production).
+  EMAIL_BACKEND: console
+  # Plain-HTTP port-forward; browsers drop Secure cookies on http://localhost in some cases.
+  COOKIE_SECURE: "false"
+  # Port-forward bypasses the ingress, so there's no trusted proxy hop to honour.
+  TRUSTED_PROXY_HOPS: "0"
