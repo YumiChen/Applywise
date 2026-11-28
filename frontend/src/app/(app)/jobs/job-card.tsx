@@ -66,13 +66,20 @@ export function JobCard({
   }
 
   const m = job.match;
+  // Distinct facts only: a remote job's location and work mode are both "Remote".
   const facts = [
-    formatLocation(job),
-    workModeLabel(job.work_mode),
-    employmentTypeLabel(job.employment_type),
-    formatSalary(job),
-    job.posted_at ? `Posted ${relativeDate(job.posted_at)}` : "Posting date unknown",
-  ].filter(Boolean) as string[];
+    ...new Map(
+      [
+        formatLocation(job),
+        workModeLabel(job.work_mode),
+        employmentTypeLabel(job.employment_type),
+        formatSalary(job),
+        job.posted_at ? `Posted ${relativeDate(job.posted_at)}` : "Posting date unknown",
+      ]
+        .filter((f): f is string => Boolean(f))
+        .map((f) => [f.trim().toLowerCase(), f] as const),
+    ).values(),
+  ];
   const headingId = `job-${job.id}-title`;
   const canSelect = view === "to_review" || view === "shortlisted";
 
