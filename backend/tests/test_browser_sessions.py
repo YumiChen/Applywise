@@ -174,11 +174,12 @@ async def test_needs_user_and_failed_runs_wait_for_the_user(  # type: ignore[no-
     h, app_id = await _ready_app(client, outbox, "needs@example.com")
     sid = (await _post(client, h, app_id, "start")).json()["browser"]["id"]
     await _advance(fake_browser, redis, sid)
-    fake_browser.finish("run-1", {**REPORT, "outcome": "needs_user", "message": "Sign-in needed"})
+    fake_browser.finish("run-1", {**REPORT, "outcome": "needs_user", "message": "Upload needed"})
     await _advance(fake_browser, redis, sid)
     app = await _app(client, app_id)
     assert app["status"] == "filling"
-    assert app["browser"]["control"] == "waiting" and app["browser"]["message"] == "Sign-in needed"
+    assert app["browser"]["control"] == "waiting" and app["browser"]["message"] == "Upload needed"
+    assert app["browser"]["outcome"] == "needs_user"
 
     await _post(client, h, app_id, "hand-back")
     await _advance(fake_browser, redis, sid)
@@ -468,3 +469,40 @@ async def test_http_browser_alive() -> None:
     assert await provider.browser_alive("s") is False
     assert await provider.browser_alive("x") is False
     assert await provider.browser_alive("e") is None
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ("needs_sign_in", "Workday asks you to create an account."),
+        # Reported as a generic "needs_user": recognised from the message.
+        ("needs_user", "The site requires you to sign in before applying."),
+    ],
+)
+async def test_sign_in_wall_asks_the_user_to_sign_in(  # type: ignore[no-untyped-def]
+    client: AsyncClient,
+    outbox: Outbox,
+    redis,
+    fake_browser: FakeBrowserProvider,
+    outcome: str,
+    message: str,
+) -> None:
+    h, app_id = await _ready_app(client, outbox, f"signin-{outcome}@example.com")
+    sid = (await _post(client, h, app_id, "start")).json()["browser"]["id"]
+    await _advance(fake_browser, redis, sid)
+    assert "needs_sign_in" in fake_browser.created[-1]["task"]
+    fake_browser.finish("run-1", {**REPORT, "outcome": outcome, "message": message})
+    await _advance(fake_browser, redis, sid)
+    app = await _app(client, app_id)
+    assert app["status"] == "filling"
+    assert app["browser"]["control"] == "waiting"
+    assert app["browser"]["outcome"] == "needs_sign_in"
+
+    # The user signs in themselves, then hands back; the AI carries on.
+    await _post(client, h, app_id, "take-control")
+    assert (await _app(client, app_id))["browser"]["outcome"] == "needs_sign_in"
+    await _post(client, h, app_id, "hand-back")
+    await _advance(fake_browser, redis, sid)
+    app = await _app(client, app_id)
+    assert app["browser"]["control"] == "ai" and app["browser"]["outcome"] is None
+    assert "dealt with it" in fake_browser.created[-1]["task"]

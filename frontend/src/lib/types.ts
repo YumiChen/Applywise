@@ -413,6 +413,7 @@ export interface BrowserSession {
   outcome:
     | "submitted"
     | "form_filled"
+    | "needs_sign_in"
     | "needs_user"
     | "needs_cover_letter"
     | "job_closed"

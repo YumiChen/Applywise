@@ -58,7 +58,7 @@ class BrowserSessionOut(BaseModel):
     id: uuid.UUID
     status: str  # active | ended
     control: str  # resuming | ai | waiting | user
-    outcome: str | None  # form_filled | needs_user | blocked | no_form
+    outcome: str | None  # form_filled | needs_sign_in | needs_user | blocked | no_form
     message: str | None
     # The employer's confirmation, when the AI submitted the application.
     confirmation: str | None = None

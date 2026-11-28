@@ -116,12 +116,23 @@ function statusText(app: Application, s: BrowserSession): { title: string; body?
     case "ai":
       return { title: "The AI is filling in the form.", body: "Watch below, or take control at any time." };
     case "user":
+      if (s.outcome === "needs_sign_in")
+        return {
+          title: "You're in control: sign in to the employer's site.",
+          body:
+            "Sign in or create your account in the browser below (and enter any verification code), then hand back. The AI carries on with the application from there.",
+        };
       return {
         title: "You're in control.",
         body: "Use the browser below. The AI won't do anything until you hand back.",
       };
     case "waiting":
       if (s.error) return { title: "The AI stopped.", body: s.error };
+      if (s.outcome === "needs_sign_in")
+        return {
+          title: "Action needed: sign in to the employer's site.",
+          body: `${s.message ? `${s.message} ` : ""}The AI never signs in or creates accounts for you. Take control, sign in or sign up in the browser below, then hand back to the AI to finish the form.`,
+        };
       if (s.outcome === "needs_cover_letter") {
         const cl = app.cover_letter;
         return {
@@ -171,6 +182,7 @@ function ActivePanel({
   const canHandBack = s.control === "user" || s.control === "waiting";
   const canMarkFilled = canHandBack && app.status === "filling";
   const working = s.control === "ai" || s.control === "resuming";
+  const needsSignIn = s.control === "waiting" && !s.error && s.outcome === "needs_sign_in";
 
   return (
     <section className="section-card stack" aria-labelledby="fill-h" style={{ gap: "0.75rem" }}>
@@ -196,13 +208,13 @@ function ActivePanel({
       <div className="row">
         {s.control !== "user" && (
           <Button
-            variant={working ? "primary" : undefined}
+            variant={working || needsSignIn ? "primary" : undefined}
             size="sm"
             isDisabled={busy !== null}
             disabledReason={BUSY}
             onPress={() => void act("take-control", "/browser/take-control", undefined, "You're in control")}
           >
-            {busy === "take-control" ? "Taking control…" : "Take control"}
+            {busy === "take-control" ? "Taking control…" : needsSignIn ? "Take control to sign in" : "Take control"}
           </Button>
         )}
         {canMarkFilled && (

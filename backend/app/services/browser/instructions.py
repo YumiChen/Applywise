@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from app.models import Job
 from app.services.resume_validation import render_resume_text
 
-INSTRUCTIONS_VERSION = "application_filling@v4"
+INSTRUCTIONS_VERSION = "application_filling@v5"
 MAX_RESUME_CHARS = 12_000
 
 
@@ -60,14 +60,20 @@ def rules(settings: AgentSettings) -> str:
    facts. If a question can't be answered from the data, leave it empty and report it.""",
         """Never answer voluntary self-identification questions (gender, race/ethnicity,
    veteran, disability, sexual orientation, age): leave them unanswered and report them.""",
-        """Do not create accounts, sign in, or pay anything. If the form requires that, stop and
-   report it ("needs_user").""",
+        """Sign-in and account walls: you never sign in, create accounts, verify emails or phone
+   numbers, or reset passwords — the candidate does that. If the site asks for any of these
+   before you can apply (or partway through), use a visible "apply as guest", "continue without
+   an account" or "apply without signing in" option if there is one. Otherwise stop AT ONCE: do
+   not type into sign-in or sign-up forms, do not try social logins ("Continue with Google",
+   LinkedIn, …), do not look for other ways in, and do not wait. Report "needs_sign_in" and name
+   the site and what it asks for (sign in, create an account, or verify a code) in the message.""",
+        """Do not pay anything. If the form requires payment, stop and report it ("needs_user").""",
         _ACCEPT_CONSENTS if settings.accept_consents else _LEAVE_CONSENTS,
         """Check first that the job is still open. If the posting or the employer's site clearly
    says it is closed, filled, expired or no longer accepting applications, or the posting itself
    is gone (e.g. "job not found"), stop at once and report "job_closed". Do not use
-   "job_closed" for sign-in walls, captchas or general site errors (use "needs_user" or
-   "blocked").""",
+   "job_closed" for sign-in walls ("needs_sign_in"), captchas or general site errors
+   ("needs_user" or "blocked").""",
         """Files: when the form asks for a resume or CV file, upload the candidate's resume file
    listed under <files>. Upload a cover letter file only if one is listed. Skip any other
    upload and report it.""",
@@ -85,8 +91,10 @@ OUTCOMES_HELP = (
     "submitted: you submitted the application and saw the employer's confirmation (only when "
     "the rules allow submitting). "
     "form_filled: every field you could fill is filled and you stopped before submission. "
-    "needs_user: the candidate must act (sign-in, account, upload, consent, captcha, missing "
-    "required answers). needs_cover_letter: the form has a cover letter field and none was "
+    "needs_sign_in: the site requires signing in, creating an account or verifying an email or "
+    "phone code before you can continue. "
+    "needs_user: the candidate must act on something else (upload, consent, captcha, payment, "
+    "missing required answers). needs_cover_letter: the form has a cover letter field and none was "
     "provided. job_closed: the job is no longer accepting applications. blocked: the page "
     "can't be used (error). no_form: no application form found."
 )
@@ -94,6 +102,7 @@ OUTCOMES_HELP = (
 Outcome = Literal[
     "submitted",
     "form_filled",
+    "needs_sign_in",
     "needs_user",
     "needs_cover_letter",
     "job_closed",
@@ -211,7 +220,9 @@ def follow_up_task(
     text = (
         "Continue filling in the same job application in the current browser tab. The candidate "
         "may have changed things themselves: keep their changes, and continue from the page as "
-        "it is now. Use the candidate data and resume from earlier in this conversation.\n\n"
+        "it is now. If you stopped for a sign-in or account, the candidate has dealt with it: "
+        'carry on with the application (if the site still asks for it, report "needs_sign_in" '
+        "again). Use the candidate data and resume from earlier in this conversation.\n\n"
         f"{rules(settings)}\n\n{_documents(files or [], cover_letter)}"
     )
     if cover_letter:

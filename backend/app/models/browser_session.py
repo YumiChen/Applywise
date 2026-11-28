@@ -91,7 +91,8 @@ class BrowserSession(UUIDPrimaryKey, Timestamps, Base):
     pending_note: Mapped[str | None] = mapped_column(String(1000))
 
     # The agent's last report:
-    # form_filled | needs_user | needs_cover_letter | job_closed | blocked | no_form.
+    # form_filled | needs_sign_in | needs_user | needs_cover_letter | job_closed | blocked |
+    # no_form.
     outcome: Mapped[str | None] = mapped_column(String(32))
     report: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     error: Mapped[str | None] = mapped_column(String(500))

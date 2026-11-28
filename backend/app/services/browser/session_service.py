@@ -675,6 +675,20 @@ def _report(output: dict[str, Any] | None) -> instructions.AgentReport:
 _COVER_LETTER_LABEL = re.compile(r"cover[\s_-]*letter|motivation(al)?\s+letter", re.I)
 
 
+_SIGN_IN = re.compile(
+    r"\b(sign[\s-]?(in|up)|log[\s-]?in|create (an |a new )?account|register|registration|"
+    r"verification code|verify (your |the )?(email|phone))\b",
+    re.I,
+)
+
+
+def _asks_sign_in(report: instructions.AgentReport) -> bool:
+    """The agent stopped for a sign-in or account wall but reported it as "needs_user"."""
+    return bool(_SIGN_IN.search(report.message)) or any(
+        _SIGN_IN.search(q.label) for q in report.unanswered_questions if q.required
+    )
+
+
 def _left_cover_letter(report: instructions.AgentReport) -> bool:
     """The agent left a cover letter field unanswered (it sometimes does, instead of asking)."""
     return any(_COVER_LETTER_LABEL.search(q.label) for q in report.unanswered_questions)
@@ -702,6 +716,8 @@ def _apply_result(
             and _left_cover_letter(report)
         ):
             report.outcome = "needs_cover_letter"
+        elif report.outcome == "needs_user" and _asks_sign_in(report):
+            report.outcome = "needs_sign_in"
         s.outcome = report.outcome
         s.report = {
             "message": report.message[:1000],

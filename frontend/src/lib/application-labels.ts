@@ -113,6 +113,7 @@ export function eventActor(e: JobEvent): string {
 export const OUTCOME_LABELS: Record<string, string> = {
   submitted: "application submitted",
   form_filled: "form filled in, stopped before submitting",
+  needs_sign_in: "the site asks you to sign in or create an account",
   needs_user: "needs you to do something",
   needs_cover_letter: "the form asks for a cover letter",
   job_closed: "the job no longer accepts applications",
