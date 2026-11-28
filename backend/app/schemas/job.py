@@ -115,3 +115,10 @@ class JobLinkDetailsIn(BaseModel):
     company: str | None = Field(default=None, max_length=300)
     location: str | None = Field(default=None, max_length=500)
     description: str = Field(min_length=50, max_length=50_000)
+
+
+class JobManualIn(JobLinkDetailsIn):
+    """A job the user describes themselves, with the link to apply at."""
+
+    url: str = Field(min_length=1, max_length=2048)
+    mode: JobLinkMode = JobLinkMode.REVIEW

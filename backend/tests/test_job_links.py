@@ -351,3 +351,52 @@ async def test_closed_links_and_preconditions(
     assert (await client.get(L)).json() == []
     async with get_sessionmaker()() as db:
         assert (await db.execute(select(JobLink))).scalars().all() == []
+
+
+async def test_job_entered_with_its_application_link_is_never_fetched(
+    client: AsyncClient, outbox: Outbox, link_queue: LinkQueue, pages: dict
+) -> None:
+    h = await login(client, outbox, "typed@example.com")
+    await setup_user(client, h)
+    url = "https://apply.workable.example/j/ABC123"
+    pages[url] = httpx.Response(200, text=JSON_LD_PAGE)  # would be read if it were fetched
+    body = {
+        "url": url,
+        "mode": "shortlist",
+        "title": "Platform Engineer",
+        "company": "Umbrella",
+        "location": "Toronto, Canada",
+        "description": "Python and Kubernetes platform work. " * 5,
+    }
+    assert (
+        await client.post(f"{L}/manual", json={**body, "url": "not a link"}, headers=h)
+    ).status_code == 422
+    assert (
+        await client.post(f"{L}/manual", json={**body, "description": "short"}, headers=h)
+    ).status_code == 422
+    r = await client.post(f"{L}/manual", json=body, headers=h)
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "reading" and r.json()["method"] == "manual"
+    assert await read_all(link_queue) == ["added"]
+
+    shortlisted = await jobs_in(client, "shortlisted")
+    assert [(i["title"], i["source"], i["from_link"]) for i in shortlisted] == [
+        ("Platform Engineer", "Entered by you", True)
+    ]
+    links = (await client.get(L)).json()
+    assert len(links) == 1
+    assert links[0]["status"] == "added" and links[0]["method"] == "manual"
+    assert links[0]["url"] == url and links[0]["job_title"] == "Platform Engineer"
+    detail = (await client.get(f"{J}/{shortlisted[0]['id']}")).json()
+    assert detail["job_url"] == url  # where the AI fills in the application
+
+    # Entering it again updates the same link and job instead of adding another.
+    r = await client.post(
+        f"{L}/manual", json={**body, "title": "Senior Platform Engineer"}, headers=h
+    )
+    assert r.status_code == 202, r.text
+    assert await read_all(link_queue) == ["added"]
+    assert len((await client.get(L)).json()) == 1
+    assert [i["title"] for i in await jobs_in(client, "shortlisted")] == [
+        "Senior Platform Engineer"
+    ]

@@ -14,6 +14,7 @@ from app.schemas.job import (
     JobLinkDetailsIn,
     JobLinkOut,
     JobLinksIn,
+    JobManualIn,
     JobPage,
     JobSummaryOut,
     MatchOut,
@@ -175,6 +176,30 @@ async def add_links(
     return [_link_out(link, None) for link in links]
 
 
+def _details(body: JobLinkDetailsIn) -> ManualDetails:
+    return ManualDetails(
+        title=" ".join(body.title.split()),
+        company=" ".join(body.company.split()) if body.company else None,
+        location=" ".join(body.location.split()) if body.location else None,
+        description=body.description.strip(),
+    )
+
+
+@router.post("/links/manual", status_code=status.HTTP_202_ACCEPTED, response_model=JobLinkOut)
+async def add_manual_job(
+    body: JobManualIn, user: CurrentUser, db: DbSession, settings: AppSettings
+) -> JobLinkOut | JSONResponse:
+    """Add a job from its description, typed or pasted by the user, and its application link
+    (for sites with no readable job description). It is scored and placed like a read link."""
+    try:
+        link = await JobLinkService(db).add_manual(
+            user.id, body.url, body.mode, _details(body), settings
+        )
+    except JobLinkError as err:
+        return _link_error(err)
+    return _link_out(link, body.title)
+
+
 @router.get("/links", response_model=list[JobLinkOut])
 async def list_links(user: CurrentUser, db: DbSession) -> list[JobLinkOut]:
     return [_link_out(link, title) for link, title in await JobLinkService(db).list(user.id)]
@@ -193,12 +218,7 @@ async def enter_link_details(
         link = await JobLinkService(db).enter_details(
             user.id,
             link_id,
-            ManualDetails(
-                title=" ".join(body.title.split()),
-                company=" ".join(body.company.split()) if body.company else None,
-                location=" ".join(body.location.split()) if body.location else None,
-                description=body.description.strip(),
-            ),
+            _details(body),
             settings,
         )
     except JobLinkError as err:

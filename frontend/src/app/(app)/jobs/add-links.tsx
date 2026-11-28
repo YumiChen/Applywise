@@ -3,7 +3,9 @@
 /**
  * Add jobs by pasting their posting links. Each link is read in the background (job board API,
  * the page's structured job data, or AI), scored, and put in To review or Shortlisted. Links
- * that can't be read can be completed by hand.
+ * that can't be read can be completed by hand. For sites whose pages have no job description
+ * (e.g. an application form only), the user can instead enter the description with the link to
+ * apply at; that job then appears in Recent links like any other.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,6 +18,11 @@ import { ApiError, api } from "@/lib/api-client";
 import type { JobLink, JobLinkMode } from "@/lib/types";
 
 const MAX_LINKS = 20;
+type Input = "link" | "manual";
+const INPUTS: { value: Input; label: string }[] = [
+  { value: "link", label: "Read the job from its link" },
+  { value: "manual", label: "Enter the job description myself" },
+];
 const MODES: { value: JobLinkMode; label: string }[] = [
   { value: "review", label: "Score them and add to To review" },
   { value: "shortlist", label: "Add straight to Shortlisted" },
@@ -45,6 +52,9 @@ export function AddLinks({ onAdded, isDisabled }: { onAdded: () => void; isDisab
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [mode, setMode] = useState<JobLinkMode>("review");
+  const [input, setInput] = useState<Input>("link");
+  const [applyUrl, setApplyUrl] = useState("");
+  const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
   const [sending, setSending] = useState(false);
   const [links, setLinks] = useState<JobLink[]>([]);
   const added = useRef<Set<string> | null>(null);
@@ -86,23 +96,42 @@ export function AddLinks({ onAdded, isDisabled }: { onAdded: () => void; isDisab
   const urls = splitLinks(text);
   const bad = urls.filter((u) => !looksLikeLink(u));
   const problem =
-    urls.length === 0
-      ? "Paste at least one link."
-      : bad.length > 0
-        ? `Not a web link: ${bad[0]}`
-        : urls.length > MAX_LINKS
-          ? `Add up to ${MAX_LINKS} links at a time.`
-          : null;
+    input === "manual"
+      ? !applyUrl.trim()
+        ? "Enter the link to apply at."
+        : !looksLikeLink(applyUrl.trim())
+          ? `Not a web link: ${applyUrl.trim()}`
+          : detailsProblem(details)
+      : urls.length === 0
+        ? "Paste at least one link."
+        : bad.length > 0
+          ? `Not a web link: ${bad[0]}`
+          : urls.length > MAX_LINKS
+            ? `Add up to ${MAX_LINKS} links at a time.`
+            : null;
 
   async function submit() {
     setSending(true);
     try {
-      await api("/jobs/links", { method: "POST", body: { urls, mode } });
-      setText("");
-      toast(urls.length === 1 ? "Reading the link…" : `Reading ${urls.length} links…`);
+      if (input === "manual") {
+        await api("/jobs/links/manual", {
+          method: "POST",
+          body: { url: applyUrl.trim(), mode, ...detailsBody(details) },
+        });
+        setApplyUrl("");
+        setDetails(EMPTY_DETAILS);
+        toast("Saved. Scoring the job…");
+      } else {
+        await api("/jobs/links", { method: "POST", body: { urls, mode } });
+        setText("");
+        toast(urls.length === 1 ? "Reading the link…" : `Reading ${urls.length} links…`);
+      }
       await refresh();
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Couldn't add those links.", "error");
+      toast(
+        e instanceof ApiError ? e.message : input === "manual" ? "Couldn't add that job." : "Couldn't add those links.",
+        "error",
+      );
     } finally {
       setSending(false);
     }
@@ -134,13 +163,36 @@ export function AddLinks({ onAdded, isDisabled }: { onAdded: () => void; isDisab
         </Heading>
         <DisclosurePanel>
           <div className="stack" style={{ gap: "0.75rem", marginTop: "0.75rem" }}>
-            <TextAreaField
-              label="Job links"
-              description="Paste up to 20 links to job postings, one per line. Jobs you add are always shown, whatever their score."
-              value={text}
-              onChange={setText}
-              rows={4}
+            <RadioGroupField
+              label="How do you want to add the job?"
+              description={
+                input === "manual"
+                  ? "For application sites with no job description to read: paste the description and the link to apply at. The link isn't read."
+                  : undefined
+              }
+              options={INPUTS}
+              value={input}
+              onChange={(v) => setInput(v as Input)}
             />
+            {input === "link" ? (
+              <TextAreaField
+                label="Job links"
+                description="Paste up to 20 links to job postings, one per line. Jobs you add are always shown, whatever their score."
+                value={text}
+                onChange={setText}
+                rows={4}
+              />
+            ) : (
+              <>
+                <LineField
+                  label="Application link"
+                  description="Where you apply for this job. The AI fills in the application here."
+                  value={applyUrl}
+                  onChange={setApplyUrl}
+                />
+                <DetailsFields value={details} onChange={setDetails} />
+              </>
+            )}
             <RadioGroupField
               label="Where should they go?"
               options={MODES}
@@ -154,12 +206,22 @@ export function AddLinks({ onAdded, isDisabled }: { onAdded: () => void; isDisab
                 disabledReason={sending ? "Adding the links." : (isDisabled ?? problem)}
                 onPress={() => void submit()}
               >
-                {sending ? "Adding…" : urls.length > 1 ? `Add ${urls.length} jobs` : "Add job"}
+                {sending
+                  ? "Adding…"
+                  : input === "link" && urls.length > 1
+                    ? `Add ${urls.length} jobs`
+                    : "Add job"}
               </Button>
               <span className="meta">
-                Greenhouse, SmartRecruiters, Lever, Ashby, Workday and most careers pages can be
-                read. Sites that need a sign-in, like LinkedIn, can&apos;t, so you enter those
-                details yourself.
+                {input === "link" ? (
+                  <>
+                    Greenhouse, SmartRecruiters, Lever, Ashby, Workday and most careers pages can
+                    be read. Sites that need a sign-in, like LinkedIn, can&apos;t, so you enter
+                    those details yourself.
+                  </>
+                ) : (
+                  "Only you see what you enter. The job is scored like any other."
+                )}
               </span>
             </div>
 
@@ -233,31 +295,53 @@ function LinkRow({ link, onDismiss, onSaved }: { link: JobLink; onDismiss: () =>
   );
 }
 
+interface Details {
+  title: string;
+  company: string;
+  location: string;
+  description: string;
+}
+
+const EMPTY_DETAILS: Details = { title: "", company: "", location: "", description: "" };
+
+function detailsProblem(d: Details): string | null {
+  return d.title.trim().length < 2
+    ? "Enter the job title."
+    : d.description.trim().length < 50
+      ? "Paste the job description (at least 50 characters)."
+      : null;
+}
+
+function detailsBody(d: Details) {
+  return {
+    title: d.title.trim(),
+    company: d.company.trim() || null,
+    location: d.location.trim() || null,
+    description: d.description.trim(),
+  };
+}
+
+function DetailsFields({ value, onChange }: { value: Details; onChange: (d: Details) => void }) {
+  const set = (key: keyof Details) => (v: string) => onChange({ ...value, [key]: v });
+  return (
+    <>
+      <LineField label="Job title" value={value.title} onChange={set("title")} />
+      <LineField label="Company" value={value.company} onChange={set("company")} />
+      <LineField label="Location" value={value.location} onChange={set("location")} />
+      <TextAreaField label="Job description" value={value.description} onChange={set("description")} rows={8} />
+    </>
+  );
+}
+
 function DetailsForm({ link, onCancel, onSaved }: { link: JobLink; onCancel: () => void; onSaved: () => void }) {
-  const [title, setTitle] = useState("");
-  const [company, setCompany] = useState("");
-  const [location, setLocation] = useState("");
-  const [description, setDescription] = useState("");
+  const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
   const [saving, setSaving] = useState(false);
-  const problem =
-    title.trim().length < 2
-      ? "Enter the job title."
-      : description.trim().length < 50
-        ? "Paste the job description (at least 50 characters)."
-        : null;
+  const problem = detailsProblem(details);
 
   async function save() {
     setSaving(true);
     try {
-      await api(`/jobs/links/${link.id}/details`, {
-        method: "POST",
-        body: {
-          title: title.trim(),
-          company: company.trim() || null,
-          location: location.trim() || null,
-          description: description.trim(),
-        },
-      });
+      await api(`/jobs/links/${link.id}/details`, { method: "POST", body: detailsBody(details) });
       toast("Saved. Scoring the job…");
       onSaved();
     } catch (e) {
@@ -273,10 +357,7 @@ function DetailsForm({ link, onCancel, onSaved }: { link: JobLink; onCancel: () 
         Open <a href={link.url} target="_blank" rel="noopener noreferrer nofollow">the posting<span className="visually-hidden"> (opens in a new tab)</span></a>{" "}
         and copy its details. Only you see what you enter.
       </p>
-      <LineField label="Job title" value={title} onChange={setTitle} />
-      <LineField label="Company" value={company} onChange={setCompany} />
-      <LineField label="Location" value={location} onChange={setLocation} />
-      <TextAreaField label="Job description" value={description} onChange={setDescription} rows={8} />
+      <DetailsFields value={details} onChange={setDetails} />
       <div className="row">
         <Button
           variant="primary"

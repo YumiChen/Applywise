@@ -139,22 +139,7 @@ class JobLinkService:
             raise JobLinkError(
                 f"Add up to {MAX_PER_PASTE} links at a time.", code="too_many", status=422
             )
-        today = (
-            await self.db.execute(
-                select(func.count())
-                .select_from(JobLink)
-                .where(
-                    JobLink.user_id == user_id,
-                    JobLink.updated_at > utcnow() - timedelta(days=1),
-                )
-            )
-        ).scalar_one()
-        if today + len(keyed) > MAX_PER_DAY:
-            raise JobLinkError(
-                f"You can add up to {MAX_PER_DAY} links a day. Try again tomorrow.",
-                code="rate_limited",
-                status=429,
-            )
+        await self._check_daily_limit(user_id, len(keyed))
         existing = {
             link.url_key: link
             for link in (
@@ -195,6 +180,57 @@ class JobLinkService:
             dispatch.read_job_link(link.id)
         return links
 
+    async def add_manual(
+        self,
+        user_id: uuid.UUID,
+        url: str,
+        mode: JobLinkMode,
+        details: ManualDetails,
+        settings: Settings,
+    ) -> JobLink:
+        """Add a job from details the user typed, with its application link. For sites whose
+        pages have no job description to read: the link is never fetched."""
+        await self._ready(user_id)
+        url = url.strip()
+        key = url_key(url) if url else None
+        if key is None:
+            raise JobLinkError(
+                f"Not a web link: {url[:200]}" if url else "Enter the application link.",
+                code="invalid_url",
+                status=422,
+            )
+        await self._check_daily_limit(user_id, 1)
+        link = (
+            await self.db.execute(
+                select(JobLink).where(JobLink.user_id == user_id, JobLink.url_key == key)
+            )
+        ).scalar_one_or_none()
+        if link is None:
+            link = JobLink(user_id=user_id, url=url[:2048], url_key=key)
+            self.db.add(link)
+        link.mode = mode
+        link.updated_at = utcnow()
+        await self._use_details(user_id, link, details, settings)
+        return link
+
+    async def _check_daily_limit(self, user_id: uuid.UUID, adding: int) -> None:
+        today = (
+            await self.db.execute(
+                select(func.count())
+                .select_from(JobLink)
+                .where(
+                    JobLink.user_id == user_id,
+                    JobLink.updated_at > utcnow() - timedelta(days=1),
+                )
+            )
+        ).scalar_one()
+        if today + adding > MAX_PER_DAY:
+            raise JobLinkError(
+                f"You can add up to {MAX_PER_DAY} links a day. Try again tomorrow.",
+                code="rate_limited",
+                status=429,
+            )
+
     async def list(self, user_id: uuid.UUID, limit: int = 50) -> list[tuple[JobLink, str | None]]:
         rows = (
             await self.db.execute(
@@ -225,6 +261,13 @@ class JobLinkService:
         if link.status not in (JobLinkStatus.FAILED, JobLinkStatus.CLOSED):
             raise JobLinkError("Only links that couldn't be read need details.", code="not_failed")
         await self._ready(user_id)
+        await self._use_details(user_id, link, details, settings)
+        return link
+
+    async def _use_details(
+        self, user_id: uuid.UUID, link: JobLink, details: ManualDetails, settings: Settings
+    ) -> None:
+        """Store the user's own details as the link's (private) job, then score and place it."""
         record = SourceRecord(
             source_job_id=sha256_hex(f"{user_id}:{link.url_key}"),
             url=link.url,
@@ -250,7 +293,6 @@ class JobLinkService:
         from app.workers import dispatch
 
         dispatch.read_job_link(link.id)
-        return link
 
     async def remove(self, user_id: uuid.UUID, link_id: uuid.UUID) -> None:
         """Forget a link. A job it added stays wherever the user put it, but is no longer kept
