@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { useAttention } from "./attention";
+
 // Sections are added here as their milestones land.
 const NAV = [
   { href: "/dashboard", label: "Dashboard" },
@@ -16,6 +18,7 @@ const NAV = [
 
 export function NavLinks() {
   const pathname = usePathname();
+  const waiting = useAttention().length;
   return (
     <>
       {NAV.map((item) => {
@@ -28,6 +31,11 @@ export function NavLinks() {
             aria-current={active ? "page" : undefined}
           >
             {item.label}
+            {item.href === "/applications" && waiting > 0 && (
+              <span className="nav-count" aria-label={`${waiting} need${waiting === 1 ? "s" : ""} your action`}>
+                {waiting}
+              </span>
+            )}
           </Link>
         );
       })}

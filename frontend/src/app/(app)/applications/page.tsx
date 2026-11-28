@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { STATUS_LABELS, statusBadgeClass } from "@/lib/application-labels";
+import { ACTION_LABELS, STATUS_LABELS, statusBadgeClass } from "@/lib/application-labels";
 import { getApplications } from "@/lib/api-server";
 import { relativeDate } from "@/lib/job-labels";
 
@@ -9,7 +9,11 @@ export const metadata: Metadata = { title: "Applications" };
 
 export default async function ApplicationsPage() {
   const apps = await getApplications();
-  const active = apps.filter((a) => a.status !== "cancelled" && a.status !== "submitted");
+  // Those waiting for the user first.
+  const active = apps
+    .filter((a) => a.status !== "cancelled" && a.status !== "submitted")
+    .sort((a, b) => Number(Boolean(b.action_required)) - Number(Boolean(a.action_required)));
+  const waiting = active.filter((a) => a.action_required).length;
   const submitted = apps.filter((a) => a.status === "submitted");
   // Applications closed because the job stopped taking applications.
   const closed = apps.filter((a) => a.status === "cancelled" && a.cancel_reason === "job_closed");
@@ -31,6 +35,14 @@ export default async function ApplicationsPage() {
         </div>
       ) : (
         <div className="stack">
+          {waiting > 0 && (
+            <div className="alert alert--warning" role="status">
+              <strong>
+                {waiting} application{waiting === 1 ? " needs" : "s need"} your action.
+              </strong>{" "}
+              They&apos;re marked below: open one to see what to do.
+            </div>
+          )}
           <AppList title="In progress" apps={active} empty="Nothing in progress." />
           {submitted.length > 0 && <AppList title="Submitted" apps={submitted} empty="" />}
           {closed.length > 0 && <AppList title="Closed" apps={closed} empty="" />}
@@ -61,7 +73,7 @@ function AppList({
       ) : (
         <ul className="app-list">
           {apps.map((a) => (
-            <li key={a.id} className="app-row">
+            <li key={a.id} className={`app-row${a.action_required ? " app-row--attention" : ""}`}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <Link href={`/applications/${a.id}`} className="app-title">
                   {a.job.title}
@@ -70,10 +82,21 @@ function AppList({
                   {[a.job.company, a.job.location].filter(Boolean).join(" · ") || "Company not stated"}
                   {" · "}Updated {relativeDate(a.updated_at)}
                 </div>
+                {a.action_required && (
+                  <div className="app-action">
+                    <span aria-hidden="true">⚠ </span>
+                    <span className="visually-hidden">Action needed: </span>
+                    {ACTION_LABELS[a.action_required].detail}
+                  </div>
+                )}
               </div>
-              <span className={statusBadgeClass(a.status)}>
-                {a.cancel_reason === "job_closed" ? "Job closed" : STATUS_LABELS[a.status].label}
-              </span>
+              {a.action_required ? (
+                <span className="badge badge--warning">{ACTION_LABELS[a.action_required].label}</span>
+              ) : (
+                <span className={statusBadgeClass(a.status)}>
+                  {a.cancel_reason === "job_closed" ? "Job closed" : STATUS_LABELS[a.status].label}
+                </span>
+              )}
             </li>
           ))}
         </ul>

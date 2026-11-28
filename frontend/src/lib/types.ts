@@ -358,6 +358,27 @@ export interface ApplicationSummary {
     | null;
   created_at: string;
   updated_at: string;
+  /** What the user must do next, or null while nothing waits on them. */
+  action_required: ApplicationAction | null;
+}
+
+export type ApplicationAction =
+  | "review_resume"
+  | "tailoring_failed"
+  | "review_cover_letter"
+  | "fix_cover_letter"
+  | "sign_in"
+  | "agent_needs_you"
+  | "agent_stopped"
+  | "review_form";
+
+/** An application waiting for the user (polled for notifications). */
+export interface AttentionItem {
+  application_id: string;
+  action: ApplicationAction;
+  job_title: string;
+  company: string | null;
+  since: string;
 }
 
 export interface Application extends ApplicationSummary {

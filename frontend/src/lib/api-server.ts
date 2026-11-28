@@ -94,6 +94,10 @@ export async function getApplications() {
   return backendFetch<import("@/lib/types").ApplicationSummary[]>("/applications");
 }
 
+export async function getAttention() {
+  return backendFetch<import("@/lib/types").AttentionItem[]>("/applications/attention");
+}
+
 export async function getApplication(id: string) {
   try {
     return await backendFetch<import("@/lib/types").Application>(

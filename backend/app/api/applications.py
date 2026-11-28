@@ -18,6 +18,7 @@ from app.schemas.application import (
     ApplicationOut,
     ApplicationSummaryOut,
     ApproveResumeIn,
+    AttentionOut,
     BrowserSessionOut,
     CoverLetterIn,
     CoverLetterOut,
@@ -27,7 +28,7 @@ from app.schemas.application import (
     StartApplicationIn,
     TailorIn,
 )
-from app.services import tailoring
+from app.services import attention, tailoring
 from app.services.application_service import (
     ApplicationError,
     ApplicationNotFound,
@@ -75,8 +76,16 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
 
 
-def _summary(app: Application, job: Job, *, description: bool = False) -> dict:  # type: ignore[type-arg]
+def _summary(
+    app: Application,
+    job: Job,
+    session: BrowserSession | None = None,
+    *,
+    description: bool = False,
+) -> dict:  # type: ignore[type-arg]
+    action = attention.action_required(app, session)
     return {
+        "action_required": action.value if action else None,
         "id": app.id,
         "status": app.status,
         "job": ApplicationJob(
@@ -154,7 +163,7 @@ async def _detail(
     )
     return ApplicationOut.model_validate(
         {
-            **_summary(v.application, v.job, description=True),
+            **_summary(v.application, v.job, session, description=True),
             "master_resume_id": v.application.master_resume_id,
             "tailored_resume": tailored,
             "master_content": v.master.structured_content if v.master else None,
@@ -182,10 +191,17 @@ async def _detail(
 
 @router.get("", response_model=list[ApplicationSummaryOut])
 async def list_applications(user: CurrentUser, svc: Service) -> list[ApplicationSummaryOut]:
+    rows = await svc.list_for_user(user.id)
+    sessions = await attention.open_sessions(svc.db, user.id, [a.id for a, _ in rows])
     return [
-        ApplicationSummaryOut.model_validate(_summary(a, j))
-        for a, j in await svc.list_for_user(user.id)
+        ApplicationSummaryOut.model_validate(_summary(a, j, sessions.get(a.id))) for a, j in rows
     ]
+
+
+@router.get("/attention", response_model=list[AttentionOut])
+async def needs_attention(user: CurrentUser, db: DbSession) -> list[AttentionOut]:
+    """Applications waiting for the user (polled by the site for notifications)."""
+    return [AttentionOut(**vars(a)) for a in await attention.for_user(db, user.id)]
 
 
 @router.post("", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)

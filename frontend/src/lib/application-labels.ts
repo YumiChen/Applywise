@@ -1,4 +1,10 @@
-import type { ApplicationStatus, ApplicationSummary, BrowserControl, JobEvent } from "@/lib/types";
+import type {
+  ApplicationAction,
+  ApplicationStatus,
+  ApplicationSummary,
+  BrowserControl,
+  JobEvent,
+} from "@/lib/types";
 
 export const STATUS_LABELS: Record<ApplicationStatus, { label: string; tone: string }> = {
   tailoring_queued: { label: "Tailoring resume…", tone: "info" },
@@ -109,6 +115,18 @@ export function describeEvent(e: JobEvent): string {
 export function eventActor(e: JobEvent): string {
   return ACTOR[e.actor] ?? e.actor;
 }
+
+/** What an application needs from the user: a short badge label and a sentence. */
+export const ACTION_LABELS: Record<ApplicationAction, { label: string; detail: string }> = {
+  review_resume: { label: "Review resume", detail: "Your tailored resume is ready to review and approve." },
+  tailoring_failed: { label: "Tailoring failed", detail: "Tailoring the resume failed: retry, or tailor it yourself." },
+  review_cover_letter: { label: "Review cover letter", detail: "The form needs a cover letter: review and approve it so the AI can continue." },
+  fix_cover_letter: { label: "Write cover letter", detail: "The cover letter couldn't be written: write or fix it so the AI can continue." },
+  sign_in: { label: "Sign in needed", detail: "The employer's site asks you to sign in or create an account." },
+  agent_needs_you: { label: "AI needs you", detail: "The AI stopped filling in the form and needs you to do something." },
+  agent_stopped: { label: "AI stopped", detail: "The AI couldn't finish: take over, or hand back to try again." },
+  review_form: { label: "Check and submit", detail: "The form is filled in: check it and submit it." },
+};
 
 export const OUTCOME_LABELS: Record<string, string> = {
   submitted: "application submitted",

@@ -1,22 +1,31 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { getAnswers, getCurrentUser, getDiscoverySummary, getResumes } from "@/lib/api-server";
+import { ACTION_LABELS } from "@/lib/application-labels";
+import {
+  getAnswers,
+  getAttention,
+  getCurrentUser,
+  getDiscoverySummary,
+  getResumes,
+} from "@/lib/api-server";
 import {
   RECOMMENDATION_LABELS,
   STATUS_TEXT,
   formatLocation,
   recommendationTone,
+  relativeDate,
 } from "@/lib/job-labels";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function DashboardPage() {
-  const [user, resumes, answers, discovery] = await Promise.all([
+  const [user, resumes, answers, discovery, attention] = await Promise.all([
     getCurrentUser(),
     getResumes(),
     getAnswers(),
     getDiscoverySummary(),
+    getAttention(),
   ]);
   const configured = discovery.matching_status !== "not_configured";
   const counts = discovery.counts;
@@ -75,6 +84,39 @@ export default async function DashboardPage() {
           every job, every tailored resume and every submission.
         </p>
       </header>
+      {attention.length > 0 && (
+        <section className="card stack attention-card" aria-labelledby="attention-heading" style={{ marginBottom: "1.5rem" }}>
+          <div className="row">
+            <h2 id="attention-heading" style={{ margin: 0 }}>
+              <span aria-hidden="true">⚠ </span>
+              {attention.length} application{attention.length === 1 ? " needs" : "s need"} your action
+            </h2>
+            <span className="spacer" />
+            <Link href="/applications" className="btn btn--sm focus-ring">
+              All applications
+            </Link>
+          </div>
+          <ul className="list">
+            {attention.map((item) => (
+              <li key={item.application_id}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <strong>
+                    {item.job_title}
+                    {item.company ? ` · ${item.company}` : ""}
+                  </strong>
+                  <div className="attention-detail">
+                    {ACTION_LABELS[item.action].detail}{" "}
+                    <span className="meta">· Updated {relativeDate(item.since)}</span>
+                  </div>
+                </div>
+                <Link href={`/applications/${item.application_id}`} className="btn btn--sm btn--primary focus-ring">
+                  {ACTION_LABELS[item.action].label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {configured && (
         <section className="stack" aria-labelledby="discovery-heading" style={{ marginBottom: "1.5rem" }}>
           <h2 id="discovery-heading" className="visually-hidden">

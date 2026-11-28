@@ -38,6 +38,20 @@ class ApplicationSummaryOut(BaseModel):
     cancel_reason: str | None
     created_at: datetime
     updated_at: datetime
+    # What the user must do next, or None while nothing waits on them (services/attention.py):
+    # review_resume | tailoring_failed | review_cover_letter | fix_cover_letter | sign_in |
+    # agent_needs_you | agent_stopped | review_form
+    action_required: str | None = None
+
+
+class AttentionOut(BaseModel):
+    """An application waiting for the user."""
+
+    application_id: uuid.UUID
+    action: str
+    job_title: str
+    company: str | None
+    since: datetime
 
 
 class UnansweredQuestionOut(BaseModel):
