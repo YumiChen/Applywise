@@ -8,6 +8,20 @@ In order, cheapest and most exact first:
    * SmartRecruiters: ``jobs.smartrecruiters.com/<company>/<id>-<slug>``
      -> ``api.smartrecruiters.com/v1/companies/<company>/postings/<id>``. 404 or
      ``active: false`` = no longer posted.
+   * Greenhouse embedded in a company site: ``…?gh_jid=<id>`` on a page that loads
+     ``greenhouse.io/embed/job_board/js?for=<board>`` -> the Greenhouse API above.
+   * Oracle Recruiting Cloud (verified 2026-11-26):
+     ``<tenant>.oraclecloud.com/hcmUI/CandidateExperience/<lang>/sites/<site>/job/<id>``
+     -> ``<tenant>.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails``
+     (``finder=ById;Id="<id>",siteNumber=<site>``). No items = no longer posted. The API
+     doesn't name the company.
+   * BambooHR (verified 2026-11-27): ``<company>.bamboohr.com/careers/<id>``
+     -> ``<company>.bamboohr.com/careers/<id>/detail``; the company name is the page's
+     ``og:site_name``.
+   * UKG / UltiPro (verified 2026-11-27):
+     ``recruiting.ultipro.*/…/OpportunityDetail?opportunityId=…`` pages carry
+     the job as JSON in a script (``US.Opportunity.CandidateOpportunityDetail``). It doesn't
+     name the company.
 2. The page's schema.org ``JobPosting`` data (JSON-LD). Lever, Ashby, Workday and most careers
    sites publish it. ``validThrough`` in the past = closed.
 3. An AI model reads the page text (only when one is configured for ``job_extraction``).
@@ -136,6 +150,147 @@ def _maybe_escaped(text: str | None) -> str | None:
     return text
 
 
+_GREENHOUSE_EMBED = re.compile(
+    r"greenhouse\.io/embed/job_(?:board|app)(?:/js)?\?(?:[^\"'<>\s]*?&(?:amp;)?)?for=([A-Za-z0-9_-]+)"
+)
+
+
+def _greenhouse_embed(url: str, body: str) -> tuple[str, str] | None:
+    """(board, job id) of a careers page that embeds a Greenhouse job board, opened on one job.
+
+    Such pages (``…/careers/?gh_jid=<id>``) load the posting with JavaScript, so their HTML has
+    no job text; the job is read from Greenhouse's API instead."""
+    job_id = (parse_qs(urlsplit(url).query).get("gh_jid") or [""])[0]
+    match = _GREENHOUSE_EMBED.search(body)
+    if not job_id.isdigit() or not match:
+        return None
+    return match.group(1), job_id
+
+
+def _greenhouse_posting(data: dict[str, Any]) -> Posting:
+    title = _clean(data.get("title"), 500)
+    if not title:
+        raise LinkReadError("Greenhouse returned this job without a title.")
+    location = data.get("location")
+    return Posting(
+        title=title,
+        company=_clean(data.get("company_name"), 300),
+        location=_clean(location.get("name") if isinstance(location, dict) else None, 500),
+        country=None,
+        description=_maybe_escaped(data.get("content")),
+        posted_at=_date(data.get("first_published") or data.get("updated_at")),
+        method="ats_api",
+        confirmed_open=True,
+    )
+
+
+_BOARD_AFFIXES = ("careers", "career", "jobs", "job", "join", "workat", "lifeat", "hiring")
+
+
+def _greenhouse_boards(url: str) -> list[str]:
+    """Likely Greenhouse board names for a careers site: ``www.pinterestcareers.com`` ->
+    ``pinterestcareers``, ``pinterest``."""
+    labels = (urlsplit(url).hostname or "").lower().split(".")
+    names = [
+        label for label in labels[-3:-1] if label not in ("www", "co", "com", "careers", "jobs")
+    ]
+    out: list[str] = []
+    for name in reversed(names):
+        variants = [name, name.replace("-", "")]
+        for affix in _BOARD_AFFIXES:
+            for v in (name.removeprefix(affix), name.removesuffix(affix)):
+                variants.append(v.strip("-"))
+        for v in variants:
+            if len(v) >= 2 and re.fullmatch(r"[a-z0-9-]+", v) and v not in out:
+                out.append(v)
+    return out[:4]
+
+
+def _oracle_job(segments: list[str]) -> tuple[str, str] | None:
+    """(site, job id) of an Oracle Recruiting Cloud job page: ``…/sites/<site>/job/<id>`` or
+    ``…/sites/<site>/requisitions/preview/<id>``."""
+    try:
+        site = segments[segments.index("sites") + 1]
+    except (ValueError, IndexError):
+        return None
+    job_id = segments[-1]
+    if not re.fullmatch(r"[A-Za-z0-9_]+", site) or not job_id.isdigit():
+        return None
+    if "job" in segments or "preview" in segments:
+        return site, job_id
+    return None
+
+
+def _bamboohr_job(url: str) -> tuple[str, str] | None:
+    """(host, job id) of a BambooHR careers page: ``<company>.bamboohr.com/careers/<id>``."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    match = re.fullmatch(r"/careers/(\d+)/?", parts.path)
+    if not host.endswith(".bamboohr.com") or not match:
+        return None
+    return host, match.group(1)
+
+
+_OG_SITE_NAME = re.compile(
+    r"<meta[^>]+property=[\"']og:site_name[\"'][^>]+content=[\"']([^\"']+)", re.I
+)
+
+
+def _og_site_name(page: str) -> str | None:
+    match = _OG_SITE_NAME.search(page)
+    return html.unescape(match.group(1)) if match else None
+
+
+_UKG_DETAIL = "US.Opportunity.CandidateOpportunityDetail("
+
+
+def _ukg_posting(page: str) -> Posting | None:
+    """The job a UKG (UltiPro) opportunity page carries as JSON, or None for other pages."""
+    start = page.find(_UKG_DETAIL)
+    if start < 0:
+        return None
+    try:
+        job, _ = json.JSONDecoder(strict=False).raw_decode(page, start + len(_UKG_DETAIL))
+    except ValueError:
+        return None
+    if not isinstance(job, dict):
+        return None
+    if job.get("OpportunityIsClosed"):
+        raise JobClosed("This job is closed: it no longer accepts applications.")
+    title = _clean(job.get("Title"), 500)
+    if not title:
+        return None
+    places: list[str] = []
+    for loc in job.get("Locations") or []:
+        if not isinstance(loc, dict):
+            continue
+        address = loc.get("Address") if isinstance(loc.get("Address"), dict) else {}
+        state = address.get("State") if isinstance(address.get("State"), dict) else {}
+        country = address.get("Country") if isinstance(address.get("Country"), dict) else {}
+        parts = [
+            v
+            for v in (
+                address.get("City"),
+                state.get("Code") or state.get("Name"),
+                country.get("Name"),
+            )
+            if isinstance(v, str) and v.strip()
+        ]
+        place = ", ".join(parts) or loc.get("LocalizedDescription")
+        if isinstance(place, str) and place and place not in places:
+            places.append(place)
+    return Posting(
+        title=title,
+        company=None,
+        location=_clean("; ".join(places), 500),
+        country=None,
+        description=_maybe_escaped(job.get("Description")),
+        posted_at=_date(job.get("PostedDate")),
+        method="structured_data",
+        confirmed_open=True,
+    )
+
+
 class LinkReader:
     def __init__(
         self,
@@ -162,6 +317,10 @@ class LinkReader:
                 job_id = (q.get("token") or [None])[0]
             if board and job_id and job_id.isdigit():
                 return await self._greenhouse(board, job_id)
+        if host.endswith(".oraclecloud.com") and "CandidateExperience" in segments:
+            oracle = _oracle_job(segments)
+            if oracle:
+                return await self._oracle(host, *oracle)
         if host == "jobs.smartrecruiters.com" and len(segments) >= 2:
             match = re.match(r"(\d+)", segments[1])
             if match:
@@ -237,20 +396,26 @@ class LinkReader:
         data = await self._json(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}")
         if data is None:
             raise JobClosed("This job is no longer posted on Greenhouse.")
-        title = _clean(data.get("title"), 500)
-        if not title:
-            raise LinkReadError("Greenhouse returned this job without a title.")
-        location = data.get("location")
-        return Posting(
-            title=title,
-            company=_clean(data.get("company_name"), 300),
-            location=_clean(location.get("name") if isinstance(location, dict) else None, 500),
-            country=None,
-            description=_maybe_escaped(data.get("content")),
-            posted_at=_date(data.get("first_published") or data.get("updated_at")),
-            method="ats_api",
-            confirmed_open=True,
-        )
+        return _greenhouse_posting(data)
+
+    async def _greenhouse_guess(self, url: str) -> Posting | None:
+        """The Greenhouse job behind a careers-site link with ``gh_jid``, found by guessing the
+        board from the site's name, for when the page itself can't be read (e.g. a bot check).
+        Greenhouse job ids are unique across boards, so a wrong guess finds nothing rather than
+        another job."""
+        job_id = (parse_qs(urlsplit(url).query).get("gh_jid") or [""])[0]
+        if not job_id.isdigit():
+            return None
+        for board in _greenhouse_boards(url):
+            try:
+                data = await self._json(
+                    f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}"
+                )
+            except LinkReadError:
+                continue
+            if data is not None:
+                return _greenhouse_posting(data)
+        return None
 
     async def _smartrecruiters(self, company: str, job_id: str) -> Posting:
         data = await self._json(
@@ -287,6 +452,83 @@ class LinkReader:
             confirmed_open=True,
         )
 
+    async def _oracle(self, host: str, site: str, job_id: str) -> Posting:
+        data = await self._json(
+            f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+            f'?expand=all&onlyData=true&finder=ById;Id="{job_id}",siteNumber={site}'
+        )
+        items = (data or {}).get("items")
+        job = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+        if job is None:
+            raise JobClosed("This job is no longer posted.")
+        ends = _date(job.get("ExternalPostedEndDate"))
+        if ends is not None and ends < datetime.now(UTC):
+            raise JobClosed("This job's posting has ended.")
+        title = _clean(job.get("Title"), 500)
+        if not title:
+            raise LinkReadError("The job site returned this job without a title.")
+        parts = [
+            f"<h3>{heading}</h3>{text}" if heading else text
+            for heading, key in (
+                ("", "ExternalDescriptionStr"),
+                ("Responsibilities", "ExternalResponsibilitiesStr"),
+                ("Qualifications", "ExternalQualificationsStr"),
+                ("About the company", "CorporateDescriptionStr"),
+            )
+            if isinstance(text := job.get(key), str) and text.strip()
+        ]
+        location = _clean(job.get("PrimaryLocation"), 450)
+        workplace = _clean(job.get("WorkplaceType"), 40)  # Hybrid | Remote | On-site
+        if location and workplace and workplace.lower() not in location.lower():
+            location = f"{location} ({workplace})"
+        return Posting(
+            title=title,
+            company=None,
+            location=location or workplace,
+            country=_country(job.get("PrimaryLocationCountry")),
+            description="".join(parts) or None,
+            posted_at=_date(job.get("ExternalPostedStartDate")),
+            method="ats_api",
+            confirmed_open=True,
+        )
+
+    async def _bamboohr(self, host: str, job_id: str, *, company: str | None) -> Posting:
+        data = await self._json(f"https://{host}/careers/{job_id}/detail")
+        job = ((data or {}).get("result") or {}).get("jobOpening")
+        if not isinstance(job, dict):
+            raise JobClosed("This job is no longer posted on BambooHR.")
+        if str(job.get("jobOpeningStatus") or "Open").lower() != "open":
+            raise JobClosed("This job is no longer open on BambooHR.")
+        title = _clean(job.get("jobOpeningName"), 500)
+        if not title:
+            raise LinkReadError("BambooHR returned this job without a title.")
+        place = [job.get("location"), job.get("atsLocation")]
+        location = next(
+            (
+                ", ".join(parts)
+                for loc in place
+                if isinstance(loc, dict)
+                and (
+                    parts := [
+                        v
+                        for k in ("city", "state", "province", "country", "addressCountry")
+                        if isinstance(v := loc.get(k), str) and v.strip()
+                    ]
+                )
+            ),
+            None,
+        )
+        return Posting(
+            title=title,
+            company=_clean(company, 300),
+            location=_clean(location, 500),
+            country=None,
+            description=_maybe_escaped(job.get("description")),
+            posted_at=_date(job.get("datePosted")),
+            method="ats_api",
+            confirmed_open=True,
+        )
+
     # -- any other page ---------------------------------------------------------------------
 
     async def _page(self, url: str) -> Posting:
@@ -295,6 +537,10 @@ class LinkReader:
         )
         if status in (404, 410):
             raise JobClosed("This page no longer exists, so the job is probably closed.")
+        if status >= 400:
+            guessed = await self._greenhouse_guess(url)
+            if guessed is not None:
+                return guessed
         if status in (401, 403, 429, 999):
             raise LinkReadError(
                 "This website doesn't let ApplyWise read its pages (it may need you to sign "
@@ -302,7 +548,16 @@ class LinkReader:
             )
         if status >= 400:
             raise LinkReadError(f"The website answered with an error ({status}).")
-        posting = structured_posting(body)
+        embedded = _greenhouse_embed(final_url, body) or _greenhouse_embed(url, body)
+        if embedded is not None:
+            return await self._greenhouse(*embedded)
+        bamboo = _bamboohr_job(final_url)
+        if bamboo is not None:
+            return await self._bamboohr(*bamboo, company=_og_site_name(body))
+        ukg = _ukg_posting(body)
+        if ukg is not None:
+            return ukg
+        posting = structured_posting(body) or await self._greenhouse_guess(url)
         if posting is not None:
             return posting
         if self.ai is None:

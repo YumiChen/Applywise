@@ -76,6 +76,173 @@ async def test_reads_greenhouse_through_its_api() -> None:
     assert p.confirmed_open
 
 
+async def test_reads_a_careers_page_that_embeds_greenhouse() -> None:
+    """Company sites embedding a Greenhouse board load the job with JavaScript (?gh_jid=)."""
+    page = (
+        '<html><body><div id="grnhse_app"></div><script '
+        'src="https://boards.greenhouse.io/embed/job_board/js?for=initrode"></script></body></html>'
+    )
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        if req.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json=GREENHOUSE)
+        return httpx.Response(200, text=page)
+
+    url = "https://www.initrode.example/careers/?gh_jid=123&gh_src=abc"
+    p = await reader(handler).read(url)
+    assert seen == [url, "https://boards-api.greenhouse.io/v1/boards/initrode/jobs/123"]
+    assert (p.title, p.method) == ("Backend Engineer", "ats_api")
+
+    # Without a job id, the embed is just the company's job list: read the page as usual.
+    with pytest.raises(LinkReadError):
+        await reader(handler).read("https://www.initrode.example/careers/")
+
+
+async def test_guesses_the_greenhouse_board_when_the_careers_page_is_blocked() -> None:
+    """A bot check hides the page (and its embed), but ?gh_jid= still names the Greenhouse job;
+    the board is guessed from the site's name (www.initrodecareers.com -> initrode)."""
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        if req.url.host != "boards-api.greenhouse.io":
+            return httpx.Response(403, text="<title>Just a moment...</title>")
+        if req.url.path == "/v1/boards/initrode/jobs/123":
+            return httpx.Response(200, json=GREENHOUSE)
+        return httpx.Response(404)
+
+    url = "https://www.initrodecareers.com/jobs/123/backend-engineer/?gh_jid=123"
+    p = await reader(handler).read(url)
+    assert seen == [
+        url,
+        "https://boards-api.greenhouse.io/v1/boards/initrodecareers/jobs/123",
+        "https://boards-api.greenhouse.io/v1/boards/initrode/jobs/123",
+    ]
+    assert (p.title, p.company, p.method) == ("Backend Engineer", "Initrode", "ats_api")
+
+    # No board matches: the page's own error stands.
+    with pytest.raises(LinkReadError, match="doesn't let ApplyWise read"):
+        await reader(handler).read("https://www.globex.example/jobs/9/?gh_jid=9")
+
+
+async def test_reads_oracle_recruiting_cloud_through_its_api() -> None:
+    """Oracle's candidate site is a JavaScript app; its public API has the job."""
+    job = {
+        "Id": "22675",
+        "Title": "React JS Developer",
+        "ExternalDescriptionStr": "<p>Build React apps.</p>",
+        "ExternalQualificationsStr": "",
+        "CorporateDescriptionStr": "<div>We secure networks.</div>",
+        "PrimaryLocation": "Burnaby, BC, Canada",
+        "PrimaryLocationCountry": "CA",
+        "WorkplaceType": "Hybrid",
+        "ExternalPostedStartDate": "2026-10-28T23:32:04+00:00",
+        "ExternalPostedEndDate": None,
+    }
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.url)
+        return httpx.Response(200, json={"items": [job] if "22675" in str(req.url) else []})
+
+    host = "https://edel.fa.us2.oraclecloud.com"
+    p = await reader(handler).read(
+        f"{host}/hcmUI/CandidateExperience/en/sites/CX_2001/job/22675?utm_medium=jobshare"
+    )
+    assert seen[0].path == "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+    assert seen[0].params["finder"] == 'ById;Id="22675",siteNumber=CX_2001'
+    assert (p.title, p.company, p.location, p.country, p.method) == (
+        "React JS Developer", None, "Burnaby, BC, Canada (Hybrid)", "CA", "ats_api",
+    )  # fmt: skip
+    assert p.description == (
+        "<p>Build React apps.</p><h3>About the company</h3><div>We secure networks.</div>"
+    )
+    assert p.confirmed_open and p.posted_at is not None
+
+    with pytest.raises(JobClosed):  # no longer posted
+        await reader(handler).read(f"{host}/hcmUI/CandidateExperience/en/sites/CX_2001/job/1")
+    job["ExternalPostedEndDate"] = "2026-01-01T00:00:00+00:00"
+    with pytest.raises(JobClosed):  # posting ended
+        await reader(handler).read(f"{host}/hcmUI/CandidateExperience/en/sites/CX_2001/job/22675")
+
+
+async def test_reads_bamboohr_through_its_job_detail() -> None:
+    page = (
+        '<html><head><meta property="og:site_name" content="Initrode &amp; Co" /></head>'
+        '<body><div id="js-careers-root"></div></body></html>'
+    )
+    detail = {
+        "result": {
+            "jobOpening": {
+                "jobOpeningName": "Full-Stack Developer (hybrid)",
+                "jobOpeningStatus": "Open",
+                "location": {"city": None, "state": None},
+                "atsLocation": {"country": "Canada", "state": "Ontario", "city": "Toronto"},
+                "description": "<p>React and Python.</p>",
+                "datePosted": "2026-11-24",
+            }
+        }
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/careers/86/detail":
+            return httpx.Response(200, json=detail)
+        if req.url.path == "/careers/86":
+            return httpx.Response(200, text=page)
+        return httpx.Response(404)
+
+    url = "https://initrode.bamboohr.com/careers/86?source=LinkedIn"
+    p = await reader(handler).read(url)
+    assert (p.title, p.company, p.location, p.description, p.method) == (
+        "Full-Stack Developer (hybrid)", "Initrode & Co", "Toronto, Ontario, Canada",
+        "<p>React and Python.</p>", "ats_api",
+    )  # fmt: skip
+    assert p.confirmed_open and p.posted_at is not None
+
+    detail["result"]["jobOpening"]["jobOpeningStatus"] = "Filled"
+    with pytest.raises(JobClosed):
+        await reader(handler).read(url)
+
+
+async def test_reads_the_job_a_ukg_page_carries() -> None:
+    job = {
+        "Id": "c75f40a2",
+        "Title": "Senior Software Developer - Remote/Hybrid (Canada)",
+        "Description": "<p>Build things.</p>",
+        "PostedDate": "2026-11-06T13:52:13.178Z",
+        "OpportunityIsClosed": False,
+        "Locations": [
+            {"LocalizedDescription": "Toronto Ontario", "Address": {
+                "City": "Toronto", "State": {"Name": "Ontario", "Code": "ON"},
+                "Country": {"Name": "Canada", "Code": "CAN"}}},
+            {"LocalizedDescription": "Remote", "Address": None},
+        ],
+    }  # fmt: skip
+
+    def page() -> str:
+        return (
+            "<html><body><script>var opportunity = new US.Opportunity.CandidateOpportunityDetail("
+            f"{json.dumps(job)});</script></body></html>"
+        )
+
+    url = (
+        "https://recruiting.ultipro.ca/ACME5000/JobBoard/1cffe7b2/OpportunityDetail"
+        "?opportunityId=c75f40a2&source=LinkedIn"
+    )
+    p = await reader(lambda _r: httpx.Response(200, text=page())).read(url)
+    assert (p.title, p.company, p.location, p.description) == (
+        "Senior Software Developer - Remote/Hybrid (Canada)", None,
+        "Toronto, ON, Canada; Remote", "<p>Build things.</p>",
+    )  # fmt: skip
+    assert p.confirmed_open and p.posted_at is not None
+
+    job["OpportunityIsClosed"] = True
+    with pytest.raises(JobClosed):
+        await reader(lambda _r: httpx.Response(200, text=page())).read(url)
+
+
 async def test_smartrecruiters_gone_or_inactive_is_closed() -> None:
     with pytest.raises(JobClosed):
         await reader(lambda _r: httpx.Response(404)).read(
