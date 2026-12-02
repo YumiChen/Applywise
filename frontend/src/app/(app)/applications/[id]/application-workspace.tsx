@@ -191,6 +191,13 @@ export function ApplicationWorkspace({ app, events }: { app: Application; events
               The employer&apos;s confirmation: “{app.browser.confirmation}”
             </p>
           )}
+          {resume && (
+            <p style={{ marginBottom: 0 }}>
+              <a className="btn btn--sm focus-ring" href={`/api/v1/applications/${app.id}/resume.pdf`} download>
+                Download submitted resume (PDF)
+              </a>
+            </p>
+          )}
         </div>
       )}
       {app.status === "cancelled" && (
